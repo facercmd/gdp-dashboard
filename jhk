@@ -1,0 +1,151 @@
+import streamlit as st
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# =========================
+# PAGE SETUP
+# =========================
+st.set_page_config(layout="wide")
+st.title("AI Reflexivity Market Simulator")
+
+st.markdown("""
+Simulates how increasing AI-driven investing affects:
+- Portfolio overlap
+- Market concentration
+- Volatility
+- Crash risk
+""")
+
+# =========================
+# USER INPUTS
+# =========================
+ai_share = st.slider("AI Share", 0.0, 1.0, 0.5)
+n_assets = st.slider("Number of Assets", 10, 100, 50)
+n_agents = st.slider("Number of Agents", 20, 200, 100)
+timesteps = st.slider("Timesteps", 50, 300, 150)
+panic_multiplier = st.slider("Panic Selling Strength", 1, 10, 5)
+
+# =========================
+# METRICS
+# =========================
+def portfolio_overlap(portfolios):
+    overlaps = []
+    n = len(portfolios)
+    for i in range(n):
+        for j in range(i+1, n):
+            inter = len(portfolios[i] & portfolios[j])
+            union = len(portfolios[i] | portfolios[j])
+            overlaps.append(inter / union if union > 0 else 0)
+    return np.mean(overlaps) if overlaps else 0
+
+
+def herfindahl_index(demand):
+    total = np.sum(demand)
+    if total == 0:
+        return 0
+    w = demand / total
+    return np.sum(w**2)
+
+
+def volatility(returns):
+    return np.std(returns)
+
+
+def crash_frequency(returns, threshold=-0.03):
+    return np.mean(returns < threshold)
+
+# =========================
+# RUN SIMULATION
+# =========================
+if st.button("Run Simulation"):
+
+    prices = np.ones((timesteps, n_assets))
+    returns = []
+
+    overlap_series = []
+    hhi_series = []
+
+    for t in range(1, timesteps):
+
+        base_signal = np.random.normal(0, 1, n_assets)
+
+        demand = np.zeros(n_assets)
+        portfolios = []
+
+        for agent in range(n_agents):
+
+            if agent < ai_share * n_agents:
+                # AI agent
+                noise = np.random.normal(0, 0.2, n_assets)
+                signal = base_signal + noise
+            else:
+                # Human agent
+                if t > 1:
+                    past_returns = prices[t-1] - prices[t-2]
+                else:
+                    past_returns = np.zeros(n_assets)
+
+                herd = demand / (np.sum(demand) + 1e-6)
+                signal = past_returns + herd + np.random.normal(0, 1, n_assets)
+
+            chosen = set(np.argsort(signal)[-5:])
+            portfolios.append(chosen)
+
+            for c in chosen:
+                demand[c] += 1
+
+                # panic selling
+                if t > 1:
+                    asset_return = prices[t-1][c] / prices[t-2][c] - 1
+                    if asset_return < -0.02:
+                        demand[c] -= panic_multiplier
+
+        overlap_series.append(portfolio_overlap(portfolios))
+        hhi_series.append(herfindahl_index(demand))
+
+        concentration = np.max(demand) / (np.sum(demand) + 1e-6)
+        amplification = 1 + 8 * concentration
+
+        prices[t] = (
+            prices[t-1]
+            + 0.01 * amplification * demand
+            + np.random.normal(0, 0.1, n_assets)
+        )
+
+        market_return = np.mean(prices[t] / prices[t-1] - 1)
+        returns.append(market_return)
+
+    returns = np.array(returns)
+
+    # =========================
+    # OUTPUT
+    # =========================
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.metric("Portfolio Overlap", round(np.mean(overlap_series), 3))
+        st.metric("HHI (Concentration)", round(np.mean(hhi_series), 3))
+
+    with col2:
+        st.metric("Volatility", round(volatility(returns), 4))
+        st.metric("Crash Frequency", round(crash_frequency(returns), 3))
+
+    # =========================
+    # PLOTS
+    # =========================
+    fig, axs = plt.subplots(2, 2, figsize=(10, 8))
+
+    axs[0,0].plot(overlap_series)
+    axs[0,0].set_title("Overlap")
+
+    axs[0,1].plot(hhi_series)
+    axs[0,1].set_title("Concentration")
+
+    axs[1,0].plot(returns)
+    axs[1,0].set_title("Returns")
+
+    axs[1,1].hist(returns, bins=30)
+    axs[1,1].set_title("Return Distribution")
+
+    st.pyplot(fig)
